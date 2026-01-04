@@ -1,8 +1,133 @@
-trigger: none 
+trigger: none
 pool: Default
+variables:
+ - group: Sonar cred
 
-steps: 
-- task: PowerShell@2
-  inputs:
-    targetType: 'inline'
-    script: 'Write-Host "Hello World"'
+stages:
+- stage: Build
+  displayName: node install 
+  jobs:
+  - job: npminstall
+    displayName: node install & build
+    steps:
+
+    - task: PowerShell@2
+      displayName: npm install
+      inputs:
+        targetType: 'inline'
+        script: 'npm install'
+
+    - task: PowerShell@2
+      displayName: build
+      inputs:
+        targetType: 'inline'
+        script: 'npm run build'
+
+    # - task: PowerShell@2
+    #   displayName: Run Tests with Coverage
+    #   inputs:
+    #     targetType: inline
+    #     script: |
+    #       $env:NODE_OPTIONS="--max_old_space_size=2048"
+    #       npm test -- --coverage --watch=false
+
+- stage: Linting
+  jobs:
+    - job: Linting 
+      steps:
+      - task: PowerShell@2
+        continueOnError: true
+        displayName: Lint JavaScript(Biome)
+        inputs:
+          targetType: 'inline'
+          script: |
+            Invoke-WebRequest -Uri "https://github.com/biomejs/biome/releases/download/%40biomejs%2Fbiome%402.3.8/biome-win32-x64.exe" -OutFile "$(Agent.ToolsDirectory)/biome.exe"
+            $(Agent.ToolsDirectory)/biome.exe lint $(System.DefaultWorkingDirectory)/src/
+
+      - task: PowerShell@2
+        continueOnError: true
+        displayName: Lint CSS(Styelint)  
+        inputs:
+          targetType: 'inline'
+          script: |
+            npm install -g stylelint
+            npm install -g stylelint-config-standard        
+            stylelint $(System.DefaultWorkingDirectory)/src --config stylelint.config.mjs
+
+                  - task: PowerShell@2
+            continueOnError: true
+            displayName: Lint YAML(yamllint)    
+            inputs:
+              targetType: 'inline'
+              script: |
+                pip install --user yamllint
+                yamllint $(System.DefaultWorkingDirectory)
+
+            - task: PowerShell@2
+              continueOnError: true
+              displayName: Lint Markdown(markdownlint)      
+              inputs:
+                targetType: 'inline'
+                script: |
+                  npm install -g markdownlint-cli      
+                  markdownlint $(System.DefaultWorkingDirectory)/
+
+- stage: SoftwareCompositionAnalysis
+  displayName: Software Composition Analysis (Dependency Security)
+  jobs: 
+  - job: DependencyVulnerabilityScan
+    displayName: Dependency Vulnerability Scan (Retire.js)
+    steps: 
+    - task: PowerShell@2
+      displayName: Run Dependency Security Scan
+      inputs:
+        targetType: 'inline'
+        script: |
+          npm install -g retire
+          npm install
+          retire --exitwith 0
+
+- stage: StaticCodeAnalysis
+  displayName: Static Code Analysis
+  jobs:
+  - job: SonarQubeAnalysis
+    displayName: SonarQube Scan
+    steps:
+    - task: PowerShell@2
+      inputs:
+        targetType: 'inline'
+        script: 'sonar -D sonar.host.url=http://localhost:9000 -D sonar.token=$(sonar_token) -D sonar.projectKey=asdfg'
+
+
+
+
+- stage: BuildAndPackage
+  displayName: Build & Artifact Packaging
+  jobs:
+  - job: ApplicationBuild
+    displayName: Application Build
+    steps:
+    - task: NodeTool@0
+      displayName: Setup Node.js Environment
+      inputs:
+        versionSource: 'spec'
+        versionSpec: '16.x'
+
+    - task: PowerShell@2
+      displayName: Install Dependencies
+      inputs:
+        targetType: 'inline'
+        script: 'npm install'
+
+    - task: PowerShell@2
+      displayName: Build Application
+      inputs:
+        targetType: 'inline'
+        script: 'npm run build'
+
+    - task: PublishPipelineArtifact@1
+      displayName: Publish Build Artifact
+      inputs:
+        targetPath: '$(System.DefaultWorkingDirectory)/build/'
+        artifact: 'todo-ui'
+        publishLocation: 'pipeline'
